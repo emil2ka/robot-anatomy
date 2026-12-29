@@ -74,4 +74,8 @@ for m in ALL:   # проверка: у каждой подписи есть ме
     print(m['id'],{s:len(os.listdir(f"{H}/site/{m['id']}/{s}")) for s in('fly','orbit','zoom') if os.path.isdir(f"{H}/site/{m['id']}/{s}")})
 # главный экран: ряд моделей. n.row — кадров в обороте, at — куда модель встаёт перед началом фильма: кадр поворота, центр x y, ширина (доли экрана)
 HOME=dict(id='dio',n=dict(row=180,dive=60),order=['sapsan','razved','uran','obzor','pult'],to=dict(sapsan=[119,.505,.55,.46],razved=[164,.515,.50,.26],uran=[167,.50,.315,.92],obzor=[163,.545,.375,.50],pult=[176,.47,.45,.76]))
-open(H+'/site/data.js','w').write('window.MACHINES='+json.dumps(ALL,ensure_ascii=False,separators=(',',':'))+';window.HOME='+json.dumps(HOME,ensure_ascii=False,separators=(',',':')))
+VD={f[:-5].replace('_','/'):json.load(open(f'{H}/work/video/{f}')) for f in sorted(os.listdir(H+'/work/video')) if f.endswith('.json')}
+for m in ALL:
+    k=m['id']+'/white'
+    if k in VD: m['white']=dict(o=len(VD[k]['l'])-len(m['groups']))
+open(H+'/site/data.js','w').write('window.MACHINES='+json.dumps(ALL,ensure_ascii=False,separators=(',',':'))+';window.HOME='+json.dumps(HOME,ensure_ascii=False,separators=(',',':'))+';window.VIDEO='+json.dumps(VD,separators=(',',':'))+';window.WEBP=1')
