@@ -6,7 +6,15 @@ const stepOf=(m,k)=>STEPS.findIndex(s=>s.m===m&&s.k===k),LAST=STEPS.length-1
 let step=0,target=0,at={d:'dio',s:'idle',i:1},run=null,busy=false,vel=0,drag=null,dirty=true,sound=null,fade=0,fadeT=.4,push=0
 const S=()=>STEPS[target],cur=()=>MACHINES.find(m=>m.id===at.d)
 // ---------- кадры
-const imgs={},load=(d,s,i)=>{const k=d+s+i;if(imgs[k])return imgs[k];const m=new Image();m.ok=new Promise(r=>{m.onload=()=>r(m.ready=true);m.onerror=()=>r(m.bad=true)});m.src=`${d}/${s}/${String(i).padStart(4,'0')}.webp`;if(d==='dio'&&s==='idle')imgs[k]=m;return m}
+// По ссылке (http) кадры качаются заранее: пока рассказывают про один шаг, грузятся следующие. С диска это не нужно
+const NET=/^http/.test(location.protocol),got=new Map(),url=(d,s,i)=>`${d}/${s}/${String(i).padStart(4,'0')}.webp`
+const take=(u,n=2)=>fetch(u).then(r=>r.ok?r.blob():Promise.reject()).then(b=>URL.createObjectURL(b)).catch(e=>n?new Promise(r=>setTimeout(r,700)).then(()=>take(u,n-1)):Promise.reject(e))
+const grab=u=>{if(!got.has(u)){const p=take(u);got.set(u,p);p.catch(()=>got.delete(u))}return got.get(u)}
+let aheadFor=-1,queue=[]
+function route(t){const q=[],add=(d,s,a,b)=>{for(let i=a;i<=b;i++)q.push(url(d,s,i))},D=HOME.n.dive,dv=m=>{const o=HOME.order.indexOf(MACHINES[m].id)*D;add('dio','dive',o+1,o+D)}
+ if(STEPS[t].m<0)ORD.forEach(dv);for(const s of[...STEPS.slice(t),...STEPS.slice(1,t)]){if(s.m<0)continue;const M=MACHINES[s.m];if(s.k===1){dv(s.m);add(M.id,'fly',1,M.n.fly)}else add(M.id,'zoom',(s.k-2)*30+1,(s.k-1)*30);if(s.k===1+M.groups.length)add(M.id,'orbit',1,M.n.orbit)}return q}
+async function ahead(){for(;;){if(aheadFor!==target){aheadFor=target;queue=route(target)}let u;while((u=queue.shift())&&got.has(u));if(!u){await new Promise(r=>setTimeout(r,500));continue}await grab(u).catch(()=>{})}}
+const imgs={},load=(d,s,i)=>{const k=d+s+i;if(imgs[k])return imgs[k];const m=new Image();m.ok=new Promise(r=>{m.onload=()=>r(m.ready=true);m.onerror=()=>r(m.bad=true)});if(NET)grab(url(d,s,i)).then(u=>m.src=u,()=>m.onerror());else m.src=url(d,s,i);if(d==='dio'&&s==='idle')imgs[k]=m;return m}
 const bm=new Map(),want=new Set(),miss=new Set()
 function bitmap(d,s,i){const k=d+s+i;if(bm.has(k)){const b=bm.get(k);bm.delete(k);bm.set(k,b);return b}
  if(miss.has(k))return null;if(!want.has(k)){want.add(k);const m=load(d,s,i);m.ok.then(()=>m.bad?Promise.reject():createImageBitmap(m)).then(b=>{bm.set(k,b);want.delete(k);dirty=true;while(bm.size>40){const f=bm.keys().next().value;bm.get(f).close();bm.delete(f)}}).catch(()=>{want.delete(k);miss.add(k)})}return null}
@@ -99,5 +107,5 @@ $('#snd').onclick=e=>{if(!sound){const a=new AudioContext(),n=a.createBuffer(1,a
  else{sound.on=!sound.on;sound.mg.gain.value=sound.on?1:0}e.currentTarget.setAttribute('aria-pressed',sound.on);e.currentTarget.blur()}
 // ---------- запуск: сначала главный экран, остальное догружается в фоне
 addEventListener('resize',fit);fit();ui()
-;(async()=>{let n=0;const N=HOME.n.idle;await Promise.all([...Array(N)].map((_,i)=>load('dio','idle',i+1).ok.then(()=>{$('#load i').style.transform=`scaleX(${++n/N})`})));for(let a=1;a<9;a++)bitmap('dio','idle',a);$('#load').classList.add('off');last=performance.now();requestAnimationFrame(tick);show()})()
+;(async()=>{let n=0;const N=HOME.n.idle;await Promise.all([...Array(N)].map((_,i)=>load('dio','idle',i+1).ok.then(()=>{$('#load i').style.transform=`scaleX(${++n/N})`})));for(let a=1;a<9;a++)bitmap('dio','idle',a);$('#load').classList.add('off');last=performance.now();requestAnimationFrame(tick);show();if(NET)for(let a=0;a<6;a++)ahead()})()
 window.__a={go,state:()=>({step,target,at,busy,tags:tags.length}),steps:STEPS,stepOf}
