@@ -1,0 +1,103 @@
+'use strict'
+const $=s=>document.querySelector(s),cv=$('#c'),cx=cv.getContext('2d',{alpha:false}),W0=1600,H0=900,FREEZE=46,ORD=HOME.order.map(id=>MACHINES.findIndex(m=>m.id===id)).filter(i=>i>=0)
+// Шаги: главный экран, дальше у каждой машины «вся» и её группы. Стрелки идут по ним подряд
+const STEPS=[{m:-1,k:0}];for(const m of ORD)for(let k=1;k<=1+MACHINES[m].groups.length;k++)STEPS.push({m,k})
+const stepOf=(m,k)=>STEPS.findIndex(s=>s.m===m&&s.k===k),LAST=STEPS.length-1
+let step=0,target=0,at={d:'dio',s:'idle',i:1},run=null,busy=false,vel=0,drag=null,dirty=true,sound=null,fade=0,fadeT=.4,push=0
+const S=()=>STEPS[target],cur=()=>MACHINES.find(m=>m.id===at.d)
+// ---------- кадры
+const imgs={},load=(d,s,i)=>{const k=d+s+i;if(imgs[k])return imgs[k];const m=new Image();m.ok=new Promise(r=>{m.onload=()=>r(m.ready=true);m.onerror=()=>r(m.bad=true)});m.src=`${d}/${s}/${String(i).padStart(4,'0')}.webp`;if(d==='dio'&&s==='idle')imgs[k]=m;return m}
+const bm=new Map(),want=new Set(),miss=new Set()
+function bitmap(d,s,i){const k=d+s+i;if(bm.has(k)){const b=bm.get(k);bm.delete(k);bm.set(k,b);return b}
+ if(miss.has(k))return null;if(!want.has(k)){want.add(k);const m=load(d,s,i);m.ok.then(()=>m.bad?Promise.reject():createImageBitmap(m)).then(b=>{bm.set(k,b);want.delete(k);dirty=true;while(bm.size>40){const f=bm.keys().next().value;bm.get(f).close();bm.delete(f)}}).catch(()=>{want.delete(k);miss.add(k)})}return null}
+// ---------- экран
+const old=document.createElement('canvas'),ox=old.getContext('2d',{alpha:false});let W,H,K,OX,OY
+const fit=()=>{const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;document.documentElement.style.setProperty('--k',Math.max(.62,Math.min(2,W/1600,H/860)).toFixed(3));cv.width=old.width=W*d;cv.height=old.height=H*d;K=Math.max(W/W0,H/H0);OX=(W-W0*K)/2;OY=(H-H0*K)/2;fade=0;dirty=true;if(!busy)place(true)}
+const px=p=>[p[0]*W0*K+OX,p[1]*H0*K+OY]
+function draw(){const b=bitmap(at.d,at.s,at.i);if(!b)return false;const d=cv.width/W;cx.globalAlpha=1;cx.imageSmoothingQuality='high';cx.drawImage(b,OX*d,OY*d,W0*K*d,H0*K*d)
+ if(fade>0){const e=fade*fade*(3-2*fade),z=1+push*(1-e);cx.globalAlpha=e;cx.drawImage(old,(1-z)*cv.width/2,(1-z)*cv.height/2,cv.width*z,cv.height*z);cx.globalAlpha=1}return true}
+function cut(to,t=.45,p=0){ox.drawImage(cv,0,0);at=to;fade=1;fadeT=t;push=p;dirty=true} // мягкая склейка двух сцен
+// ---------- маршрут: следующий отрезок пути к цели
+const Z=g=>g*30,dive=id=>HOME.order.indexOf(id)*HOME.n.dive
+function plan(){const t=S(),id=t.m<0?null:MACHINES[t.m].id
+ if(at.d==='dio'){if(at.s==='dive'){const q=at.q,b=dive(q);if(q===id)return at.i<b+30?{to:b+30,v:29}:(cut({d:id,s:'fly',i:1},.5,.22),plan());return at.i>b+1?{to:b+1,v:-34}:(cut({d:'dio',s:'idle',i:1},.25),plan())}
+  if(!id)return null;cut({d:'dio',s:'dive',i:dive(id)+1,q:id},.3);return plan()}
+ const M=cur(),same=M.id===id
+ if(at.s==='zoom'){const g=Math.floor((at.i-1)/30);if(same&&t.k===g+2)return at.i<Z(g)+30?{to:Z(g)+30,v:27}:null;if(at.i>Z(g)+1)return{to:Z(g)+1,v:-50};at={d:M.id,s:'orbit',i:1};return plan()}
+ if(at.s==='orbit'){if(same&&t.k===1)return null;if(at.i!==1){const n=M.n.orbit,f=at.i-1;return{spin:f<n/2?-f:n-f,v:56}}
+  at=same?{d:M.id,s:'zoom',i:Z(t.k-2)+1}:{d:M.id,s:'fly',i:M.n.fly};return plan()}
+ if(same)return at.i<M.n.fly?{to:M.n.fly,v:24}:(at={d:M.id,s:'orbit',i:1},plan())
+ if(at.i>2)return{to:1,v:-34,st:3} // время назад: машина собирается
+ cut({d:'dio',s:'dive',i:dive(M.id)+30,q:M.id},.4,-.12);return plan()}
+function go(t){t=Math.max(0,Math.min(LAST,t));if(t===target&&!busy&&!(STEPS[t].k===1&&at.i!==1))return;target=t;vel=0;busy=true;if(run&&run.spin===undefined)run=null;ui();if(sound)sound.tick()}
+let last=0,acc=0,idle=0
+function tick(now){const dt=Math.min(.05,(now-last)/1000);last=now
+ if(fade>0){fade=Math.max(0,fade-dt/fadeT);dirty=true}
+ if(busy&&!run){const r=plan();if(r){if(r.spin!==undefined){r.left=Math.abs(r.spin);r.dir=Math.sign(r.spin)}else r.dir=Math.sign(r.v);r.st=r.st||1;run=r;acc=0}else{busy=false;step=target;ui();show()}}
+ if(run){const n=at.s==='orbit'?cur().n.orbit:0,nxt=(i,a)=>run.spin!==undefined?((i-1+run.dir*a)%n+n)%n+1:run.dir>0?Math.min(run.to,i+run.st*a):Math.max(run.to,i-run.st*a);acc+=Math.abs(run.v)*dt
+  while(acc>=1&&run){const q=nxt(at.i,1);if(!bitmap(at.d,at.s,q)&&!miss.has(at.d+at.s+q)){acc=1;break}acc--;at={...at,i:q};dirty=true;for(let a=1;a<=12;a++)bitmap(at.d,at.s,nxt(q,a));if(run.spin!==undefined?--run.left<=0:q===run.to)run=null}
+  if(at.s==='fly'&&run&&run.dir>0)cap(cur());else cap(null)
+  if(at.d==='dio'&&at.s==='dive'&&run&&run.dir>0)for(let a=1;a<9;a++)bitmap(at.q,'fly',a);if(at.s==='fly'&&at.i>120)for(let a=1;a<4;a++)bitmap(at.d,'orbit',a)}
+ else if(!busy&&at.d==='dio'){acc+=24*dt;while(acc>=1){const q=at.i%HOME.n.idle+1;if(!bitmap('dio','idle',q)&&!miss.has('dioidle'+q)){acc=1;break}acc--;at={d:'dio',s:'idle',i:q};dirty=true;for(let a=1;a<9;a++)bitmap('dio','idle',(q-1+a)%HOME.n.idle+1)}}
+ else if(!busy&&STEPS[step].k===1&&!drag&&Math.abs(vel)>.4){acc+=Math.abs(vel)*dt;vel*=Math.pow(.06,dt);if(acc>=1){acc--;turn(Math.sign(vel))}}
+ if(dirty&&(draw()||miss.has(at.d+at.s+at.i)))dirty=false
+ if(!busy)place()
+ if(sound){const M=cur();sound.set(M,at.s==='fly'?(at.i<FREEZE?1:Math.max(0,1-(at.i-FREEZE)/10)):0)}
+ requestAnimationFrame(tick)}
+function turn(k){const n=cur().n.orbit,q=((at.i-1+k)%n+n)%n+1;if(bitmap(at.d,'orbit',q)||miss.has(at.d+'orbit'+q)){at={...at,i:q};dirty=true}for(let a=-6;a<7;a++)bitmap(at.d,'orbit',((q-1+a)%n+n)%n+1)}
+let capOn=null;function cap(M){if(M===capOn)return;const c=$('#cap');if(M){c.innerHTML=`<h1>${M.name}</h1><p>${M.kind}</p>`;c.className='on'}else c.className='';capOn=M}
+// ---------- подписи
+let tags=[]
+function show(){const L=$('#labels'),G=$('#lines'),{m,k}=STEPS[step],M=MACHINES[m];L.innerHTML='';G.innerHTML='';tags=[];L.className=m<0?'home':k>1?'z':''
+ for(const id of m<0?ORD.map(i=>MACHINES[i].id):k===1?M.show:M.groups[k-2][2]){const b=document.createElement('button');let g=-1
+  if(m<0){const q=MACHINES.find(x=>x.id===id);b.innerHTML=`${q.name}<span>${q.sph}</span>`;b.onclick=()=>go(stepOf(MACHINES.indexOf(q),1))}
+  else{const[p,why]=M.parts[id];g=M.parts[id][2];b.innerHTML=k>1?`${p}<span>${why}</span>`:(M.short[id]||p);if(k>1)b.tabIndex=-1;else b.onclick=()=>go(stepOf(m,g+2))}
+  L.append(b);const s=document.createElementNS('http://www.w3.org/2000/svg','g');s.innerHTML='<path/><circle r="4"/>';G.append(s);const t={id,g,b,s,x:0,y:0,w:b.offsetWidth,h:b.offsetHeight,first:true}
+  const hl=v=>tags.forEach(u=>{if(k===1&&m>=0?u.g===g:u===t){u.b.classList.toggle('h',v);u.s.classList.toggle('h',v)}});b.onpointerenter=()=>hl(true);b.onpointerleave=()=>hl(false);b.onfocus=()=>hl(true);b.onblur=()=>hl(false);tags.push(t)}
+ place(true)}
+function esc(p,e,a){ // кратчайший выход из-под панели, лучше в сторону самой детали
+ const c=[[e.right+10-p.x,0,a[0]>e.right],[e.left-10-p.w-p.x,0,a[0]<e.left],[0,e.bottom+10-p.y,a[1]>e.bottom],[0,e.top-10-p.h-p.y,a[1]<e.top]].map(([x,y,s])=>{const X=p.x+x,Y=p.y+y;return[x,y,Math.abs(x+y)+(s?0:260)+(X<8||X+p.w>W-8||Y<8||Y+p.h>H-8?900:0)]}).sort((m,n)=>m[2]-n[2])[0];p.x+=c[0];p.y+=c[1]}
+function place(snap){if(!tags.length)return
+ const{m,k}=STEPS[step],D=m<0?HOME.idle:k===1?MACHINES[m].orbit:MACHINES[m].zoom,i=at.i-1,box=[$('#info'),$('nav'),$('header'),$('#hint')].map(e=>e.getBoundingClientRect()).filter(e=>e.width>30),A=tags.map(t=>px(D[t.id][i]))
+ const mx=A.reduce((s,a)=>s+a[0],0)/A.length,my=A.reduce((s,a)=>s+a[1],0)/A.length,far=(k===1?92:110)*Math.min(1.4,W/1600)
+ const Q=tags.map((t,j)=>{if(m<0){const low=t.id==='razved';return{x:A[j][0]+(low?-40:46)*K,y:A[j][1]+(low?128:-118)*K-t.h/2,w:t.w,h:t.h}};let dx=A[j][0]-mx,dy=A[j][1]-my-40;const l=Math.hypot(dx,dy)||1;return{x:A[j][0]+dx/l*far*1.25-t.w/2,y:A[j][1]+dy/l*far-t.h/2,w:t.w,h:t.h}})
+ for(let r=0;r<40;r++)for(let a=0;a<Q.length;a++){const p=Q[a]
+   for(let b=a+1;b<Q.length;b++){const q=Q[b],ox=Math.min(p.x+p.w,q.x+q.w)-Math.max(p.x,q.x)+12,oy=Math.min(p.y+p.h,q.y+q.h)-Math.max(p.y,q.y)+9;if(ox>0&&oy>0){if(oy<ox){const s=p.y+p.h/2<q.y+q.h/2?-1:1;p.y+=s*oy/2;q.y-=s*oy/2}else{const s=p.x+p.w/2<q.x+q.w/2?-1:1;p.x+=s*ox/2;q.x-=s*ox/2}}}
+   for(let b=0;b<A.length;b++){const r=b===a?26:34,X=Math.max(p.x,Math.min(p.x+p.w,A[b][0])),Y=Math.max(p.y,Math.min(p.y+p.h,A[b][1]));let vx=X-A[b][0],vy=Y-A[b][1],l=Math.hypot(vx,vy);if(l<r){if(l<1){vx=0;vy=p.y+p.h/2<A[b][1]?-1:1;l=1;p.y+=vy*(p.h/2)}p.x+=vx/l*(r-l)*.6;p.y+=vy/l*(r-l)*.6}}
+   for(const e of box)if(p.x<e.right+8&&p.x+p.w>e.left-8&&p.y<e.bottom+8&&p.y+p.h>e.top-8)esc(p,e,A[a])
+   p.x=Math.max(12,Math.min(W-p.w-12,p.x));p.y=Math.max(12,Math.min(H-p.h-12,p.y))
+   if(r>30)for(const e of box)if(p.x<e.right+6&&p.x+p.w>e.left-6&&p.y<e.bottom+6&&p.y+p.h>e.top-6)esc(p,e,A[a])}
+ tags.forEach((t,j)=>{const q=Q[j],a=A[j],n=box[0],hid=a[0]<4||a[0]>W-4||a[1]<4||a[1]>H-4||(m>=0&&n&&a[0]>n.left&&a[0]<n.right&&a[1]>n.top&&a[1]<n.bottom);t.b.style.visibility=t.s.style.visibility=hid?'hidden':''
+  const e=snap||t.first?1:.22;t.first=false;t.x+=(q.x-t.x)*e;t.y+=(q.y-t.y)*e;t.b.style.transform=`translate(${t.x.toFixed(1)}px,${t.y.toFixed(1)}px)`
+  const bx=Math.max(t.x,Math.min(t.x+t.w,a[0])),by=Math.max(t.y,Math.min(t.y+t.h,a[1]));t.s.firstChild.setAttribute('d',`M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${bx.toFixed(1)} ${by.toFixed(1)}`);t.s.lastChild.setAttribute('cx',a[0].toFixed(1));t.s.lastChild.setAttribute('cy',a[1].toFixed(1))})}
+// ---------- панель и кнопки
+const HOMETXT='<h1>Анатомия робота</h1><p>Эти машины идут туда, где человеку опасно: в небо над боем, на минное поле, на дно.</p><p>Выбери любую. Время остановится, и она разлетится на детали.</p>'
+let tabsFor=null,hintT=0
+function ui(){const I=$('#info'),moving=busy,{m,k}=S(),M=MACHINES[m];for(const e of [$('#labels'),$('#lines')])e.style.opacity=moving?0:1;$('#labels').style.visibility=moving?'hidden':'';if(moving)tags=[]
+ if(tabsFor!==m){tabsFor=m;const T=m<0?ORD.map(i=>[MACHINES[i].name,stepOf(i,1)]):[[M.tab||'Вся машина',stepOf(m,1)],...M.groups.map((g,j)=>[g[0],stepOf(m,j+2)])];$('#tabs').innerHTML=T.map(t=>`<button data-s="${t[1]}">${t[0]}</button>`).join('')}
+ document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',+b.dataset.s===target||(b.parentNode.id==='pick'&&m>=0&&+b.dataset.s===stepOf(m,1))||(b.parentNode.id==='pick'&&m<0&&+b.dataset.s===0)))
+ $('#prev').disabled=target===0;$('#next').disabled=target===LAST;document.body.classList.toggle('turn',!moving&&k===1);document.body.classList.toggle('home',m<0)
+ $('#hint').textContent=moving||m<0||k!==1?'':'Потяни, чтобы повернуть. Нажми на часть, чтобы подлететь'
+ clearTimeout(hintT);if(!moving&&k===1&&m>=0)hintT=setTimeout(()=>$('#hint').textContent='',5000)
+ if(moving){I.className='off';return}cap(null)
+ if(m<0)I.innerHTML=HOMETXT;else{const[t,h]=k===1?M.whole:M.groups[k-2];I.innerHTML=`<h1${k>1?' class="s"':''}>${t}</h1>${h}`}I.className=m<0?'home':''}
+$('#pick').innerHTML=[['Все машины',0],...ORD.map(i=>[MACHINES[i].name,stepOf(i,1)])].map(t=>`<button data-s="${t[1]}">${t[0]}</button>`).join('')
+addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(b){go(+b.dataset.s);b.blur()}})
+$('#prev').onclick=()=>go(target-1);$('#next').onclick=()=>go(target+1)
+addEventListener('keydown',e=>{const{m,k}=S();if(['ArrowRight',' ','PageDown','Enter'].includes(e.key)){if(e.key==='Enter'&&document.activeElement.tagName==='BUTTON')return;e.preventDefault();go(target+1)}else if(['ArrowLeft','PageUp','Backspace'].includes(e.key)){e.preventDefault();go(target-1)}else if(e.key==='Escape')go(m<0||k===1?0:stepOf(m,1));else if(e.key==='Home'||e.key==='0')go(0)
+ else if(/^[1-9]$/.test(e.key)){const n=+e.key,t=m<0?(ORD[n-1]===undefined?-1:stepOf(ORD[n-1],1)):stepOf(m,n);if(t>=0)go(t)}else if('fFаА'.includes(e.key))$('#full').click()})
+const near=e=>{let b=null,d=200*K;for(const m of ORD){const p=px(HOME.idle[MACHINES[m].id][at.i-1]),l=Math.hypot(p[0]-e.clientX,p[1]-e.clientY);if(l<d){d=l;b=m}}return b}
+cv.onpointerdown=e=>{if(busy)return;const{m,k}=STEPS[step];if(m<0){const q=near(e);if(q!==null)go(stepOf(q,1));return}if(k!==1)return;drag={x:e.clientX,t:e.timeStamp,r:0};vel=0;cv.setPointerCapture(e.pointerId);document.body.classList.add('drag')}
+cv.onpointermove=e=>{if(!drag){if(!busy&&STEPS[step].m<0){const q=near(e);cv.style.cursor=q===null?'':'pointer';tags.forEach(t=>{const v=q!==null&&t.id===MACHINES[q].id;t.b.classList.toggle('h',v);t.s.classList.toggle('h',v)})}else cv.style.cursor='';return}const n=cur().n.orbit,d=(e.clientX-drag.x)*n/(W*.9);vel=vel*.7+.3*(d*1000/Math.max(8,e.timeStamp-drag.t));drag.r+=d;drag.x=e.clientX;drag.t=e.timeStamp;const q=Math.trunc(drag.r);if(q){drag.r-=q;turn(q)}}
+cv.onpointerup=cv.onpointercancel=()=>{drag=null;document.body.classList.remove('drag')}
+$('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()
+// ---------- звук: у каждой машины свой голос, при остановке времени тишина
+$('#snd').onclick=e=>{if(!sound){const a=new AudioContext(),n=a.createBuffer(1,a.sampleRate*4,a.sampleRate),d=n.getChannelData(0);let b=0;for(let i=0;i<d.length;i++){b=(b+.02*(Math.random()*2-1))/1.02;d[i]=b*3.2}
+  const w=a.createBufferSource(),lp=a.createBiquadFilter(),g=a.createGain(),o=a.createOscillator(),o2=a.createOscillator(),og=a.createGain(),of=a.createBiquadFilter(),mg=a.createGain();w.buffer=n;w.loop=true;lp.frequency.value=900;o.type='sawtooth';o2.type='triangle';of.type='lowpass';of.frequency.value=520;og.gain.value=.10;g.gain.value=0;mg.gain.value=1
+  w.connect(lp).connect(g);o.connect(of);o2.connect(of);of.connect(og).connect(g);g.connect(mg).connect(a.destination);w.start();o.start();o2.start()
+  sound={mg,on:true,set(M,v){const[f,l,q]=M?M.snd:[80,400,.4],t=a.currentTime;g.gain.setTargetAtTime(v*q,t,.05);o.frequency.setTargetAtTime(f*(.15+.85*v),t,.06);o2.frequency.setTargetAtTime(f/2*(.15+.85*v),t,.06);lp.frequency.setTargetAtTime(l*(.13+.87*v),t,.06)},tick(){const c=a.createOscillator(),k=a.createGain();c.frequency.value=1700;k.gain.setValueAtTime(.05,a.currentTime);k.gain.exponentialRampToValueAtTime(.0001,a.currentTime+.06);c.connect(k).connect(mg);c.start();c.stop(a.currentTime+.07)}}}
+ else{sound.on=!sound.on;sound.mg.gain.value=sound.on?1:0}e.currentTarget.setAttribute('aria-pressed',sound.on);e.currentTarget.blur()}
+// ---------- запуск: сначала главный экран, остальное догружается в фоне
+addEventListener('resize',fit);fit();ui()
+;(async()=>{let n=0;const N=HOME.n.idle;await Promise.all([...Array(N)].map((_,i)=>load('dio','idle',i+1).ok.then(()=>{$('#load i').style.transform=`scaleX(${++n/N})`})));for(let a=1;a<9;a++)bitmap('dio','idle',a);$('#load').classList.add('off');last=performance.now();requestAnimationFrame(tick);show()})()
+window.__a={go,state:()=>({step,target,at,busy,tags:tags.length}),steps:STEPS,stepOf}
