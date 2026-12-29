@@ -9,14 +9,18 @@ const S=()=>STEPS[target],cur=()=>MACHINES.find(m=>m.id===at.d)
 // ---------- кадры
 // Фильмы лежат в H.264 группами по 8 кадров, каждая начинается с опорного: можно идти вперёд, назад и прыгать. Декодер — WebCodecs (обычно на видеокарте).
 // По ссылке файл читается потоком, с диска подключается частями .js (браузер не даёт странице читать соседние файлы). Нет WebCodecs — берём старые картинки webp
-const NET=/^http/.test(location.protocol),VID=window.VIDEO||{},store=new Map();let VC='VideoDecoder'in window&&Object.keys(VID).length>0
+const NET=/^http/.test(location.protocol),VID=(/^http/.test(location.protocol)?window.VIDNET:window.VIDEO)||{},store=new Map();let VC='VideoDecoder'in window&&Object.keys(VID).length>0
+const part=(d,s,i)=>s==='zoom'&&VID[d+'/z0']?[d+'/z'+Math.floor((i-1)/30),(i-1)%30]:[d+'/'+s,i-1],nap=t=>new Promise(r=>setTimeout(r,t)) // подлёты лежат отдельными фильмами по группам
+let hot=null,speed=0;const full=o=>o.bad||o.have>=o.buf.length,yields=k=>hot&&hot!==k&&store.has(hot)&&!full(store.get(hot)) // пока нужный фильм не докачан, остальные ждут
+const ready=(k,sec)=>{if(!NET||!VC||!VID[k])return 1;const o=film(k);if(full(o))return 1;if(!speed||o.have<2e5)return o.have/o.buf.length*.5;const lag=(o.buf.length-o.have)/speed-sec*.85;return lag<=0?1:Math.min(.98,o.have/(o.have+lag*speed))} // 1 — можно начинать: докачается по ходу
 const load=(d,s,i)=>{const m=new Image();m.ok=new Promise(r=>{m.onload=()=>r(m.ready=true);m.onerror=()=>r(m.bad=true)});m.src=`${d}/${s}/${String(i).padStart(4,'0')}.webp`;return m}
+let mt=0,mb=0;const meter=(n,dt)=>{mt+=dt;mb+=n;if(mt>600){const v=mb/mt*1000;speed=speed?speed*.4+v*.6:v;mt=mb=0}} // байт в секунду
 window.__v=(k,at,s)=>{const o=store.get(k);o.wait.push(fetch('data:application/octet-stream;base64,'+s).then(r=>r.arrayBuffer()).then(b=>{o.buf.set(new Uint8Array(b),at);o.have=at+b.byteLength}))}
 function film(k){ // начать загрузку фильма, вернуть его запись
  let o=store.get(k);if(o)return o;const v=VID[k],off=[0];for(const n of v.l)off.push(off[off.length-1]+n)
  o={v,off,have:0,wait:[],buf:new Uint8Array(off[off.length-1])};store.set(k,o)
- o.done=(async()=>{if(!NET){for(let p=0;p<v.p;p++){while(!o.hot&&busy)await new Promise(r=>setTimeout(r,60));await new Promise((y,n)=>{const e=document.createElement('script');e.src=`${k}.${p}.js`;e.onload=()=>{e.remove();y()};e.onerror=n;document.head.append(e)}).then(()=>Promise.all(o.wait))}return}
-  for(let t=0;;t++)try{const q=await fetch(k+'.bin',o.have?{headers:{Range:`bytes=${o.have}-`}}:{});if(!q.ok)throw 0;if(o.have&&q.status!==206)o.have=0;for(const rd=q.body.getReader();;){const{done,value}=await rd.read();if(done)break;o.buf.set(value,o.have);o.have+=value.length}if(o.have>=o.buf.length)return;throw 0}catch(e){if(t>5)throw e;await new Promise(r=>setTimeout(r,500*(t+1)))}})()
+ o.done=(async()=>{if(!NET){for(let p=0;p<v.p;p++){while(hot!==k&&busy)await nap(60);await new Promise((y,n)=>{const e=document.createElement('script');e.src=`${k}.${p}.js`;e.onload=()=>{e.remove();y()};e.onerror=n;document.head.append(e)}).then(()=>Promise.all(o.wait))}return}
+  for(let t=0;;t++)try{while(yields(k))await nap(80);const q=await fetch(k+'.bin',o.have?{headers:{Range:`bytes=${o.have}-`}}:{});if(!q.ok)throw 0;if(o.have&&q.status!==206)o.have=0;for(const rd=q.body.getReader();;){while(yields(k))await nap(80);const t0=performance.now(),{done,value}=await rd.read();if(done)break;o.buf.set(value,o.have);o.have+=value.length;meter(value.length,performance.now()-t0)}if(o.have>=o.buf.length)return;throw 0}catch(e){if(t>5)throw e;await new Promise(r=>setTimeout(r,500*(t+1)))}})()
  o.done.catch(()=>{o.bad=true});return o}
 // очередь групп: сначала то, что просили последним кадром, забытое через 0,5 с выбрасывается
 let soft=false,working=false;const decs={};const need=new Map(),inbox=new Map();let stamp=0
@@ -28,12 +32,12 @@ let gl=null;function unpack(f){if(!gl){const c=new OffscreenCanvas(f.displayWidt
   gl.linkProgram(p);gl.useProgram(p);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.bindAttribLocation(p,0,'a');gl.vertexAttribPointer(gl.getAttribLocation(p,'a'),2,gl.FLOAT,false,0,0);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());for(const q of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,q,gl.CLAMP_TO_EDGE);for(const q of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,q,gl.LINEAR)}
  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,f);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);return gl.canvas.transferToImageBitmap()}
 async function work(){if(working)return;working=true;try{while(need.size&&VC){const now=performance.now();let pick=null;for(const[g,t]of need){if(now-t>500){need.delete(g);continue}const[k,n]=g.split('#'),o=film(k),e=Math.min(o.v.l.length,(+n+1)*o.v.g);if(o.bad){need.delete(g);continue}if(o.have>=o.off[e]){pick=[g,k,+n*o.v.g,e,o];break}}
-   if(!pick){await new Promise(r=>setTimeout(r,16));continue}const[g,k,a,e,o]=pick,D=decoder(k);for(let i=a;i<e;i++){const t=++stamp;inbox.set(t,k.replace('/','')+(i+1));D.decode(new EncodedVideoChunk({type:i===a?'key':'delta',timestamp:t,data:o.buf.subarray(o.off[i],o.off[i+1])}))}
+   if(!pick){await new Promise(r=>setTimeout(r,16));continue}const[g,k,a,e,o]=pick,D=decoder(k);for(let i=a;i<e;i++){const t=++stamp;inbox.set(t,(o.v.b||k.replace('/',''))+(i+1+(o.v.o||0)));D.decode(new EncodedVideoChunk({type:i===a?'key':'delta',timestamp:t,data:o.buf.subarray(o.off[i],o.off[i+1])}))}
    await D.flush().catch(()=>{});need.delete(g)}}catch(e){}working=false;if(need.size&&VC)setTimeout(work,0)}
 const imgs={},bm=new Map(),want=new Set(),miss=new Set()
 const keep=(k,b)=>{const o=bm.get(k);if(o){bm.delete(k);o.close()}bm.set(k,b);dirty=true;const n=at.d==='dio'?30:36;while(bm.size>n){const f=bm.keys().next().value;bm.get(f).close();bm.delete(f)}}
 function bitmap(d,s,i){const k=d+s+i;if(bm.has(k)){const b=bm.get(k);bm.delete(k);bm.set(k,b);return b}
- const v=VC&&VID[d+'/'+s];if(v&&!(store.get(d+'/'+s)||{}).bad){const g=d+'/'+s+'#'+Math.floor((i-1)/v.g);need.set(g,performance.now());film(d+'/'+s).hot=true;work();return null}
+ const[q,z]=part(d,s,i),v=VC&&VID[q];if(v&&!(store.get(q)||{}).bad){const n=Math.floor(z/v.g),o=film(q);need.set(q+'#'+n,performance.now());if(o.have<o.off[Math.min(v.l.length,(n+1)*v.g)]&&!(d==='dio'&&busy))hot=q;work();return null}
  if(miss.has(k))return null;if(!want.has(k)){want.add(k);const m=d==='dio'?imgs[i]||load(d,s,i):load(d,s,i);m.ok.then(()=>m.bad?Promise.reject():createImageBitmap(m)).then(b=>{want.delete(k);keep(k,b)}).catch(()=>{want.delete(k);miss.add(k)})}return null}
 // ---------- экран
 const old=document.createElement('canvas'),ox=old.getContext('2d',{alpha:false});let W,H,K,OX,OY
@@ -58,13 +62,13 @@ function cut(to,t=.45,p=0){ox.drawImage(cv,0,0);at=to;fade=1;fadeT=t;push=p;dirt
 // ---------- маршрут: следующий отрезок пути к цели
 const Z=g=>g*30,DV=HOME.n.dive,dive=id=>HOME.order.indexOf(id)*DV
 function plan(){const t=S(),id=t.m<0?null:MACHINES[t.m].id
- if(at.d==='dio'){if(at.s==='dive'){const q=at.q,b=dive(q);if(q===id)return at.i<b+DV?{to:b+DV,v:62}:(cut({d:id,s:'fly',i:1},.6),plan());return at.i>b+1?{to:b+1,v:-76}:(rot=r0,at={d:'dio',s:'row',i:1},plan())}
+ if(at.d==='dio'){if(at.s==='dive'){const q=at.q,b=dive(q);if(q===id)return at.i<b+DV?{to:b+DV,v:62}:(ready(id+'/fly',5.6)<1?(bitmap(id,'fly',1),hot=id+'/fly',{wait:ready(id+'/fly',5.6)}):(cut({d:id,s:'fly',i:1},.6),plan()));return at.i>b+1?{to:b+1,v:-76}:(rot=r0,at={d:'dio',s:'row',i:1},plan())}
   if(!id)return null;r0=rot;at={d:'dio',s:'dive',i:dive(id)+1,q:id};return plan()}
  const M=cur(),same=M.id===id
  // без фона: серия white = оборот (o кадров) и по одному кадру на группу
  if(at.s==='white'){const o=M.white.o;if(same&&bare){if(t.k===1){if(at.i<=o)return null;cut({d:M.id,s:'white',i:1},.55,-.10);return null}const q=o+t.k-1;if(at.i!==q)cut({d:M.id,s:'white',i:q},.55,at.i>o?0:.14);return null}
   cut(at.i<=o?{d:M.id,s:'orbit',i:(at.i-1)*72/o+1}:{d:M.id,s:'zoom',i:(at.i-o)*30},.45);return plan()}
- if(at.s==='zoom'){const g=Math.floor((at.i-1)/30);if(same&&t.k===g+2){if(at.i<Z(g)+30)return{to:Z(g)+30,v:27};if(bare)cut({d:M.id,s:'white',i:M.white.o+g+1},.5);return null}if(at.i>Z(g)+1)return{to:Z(g)+1,v:-50};at={d:M.id,s:'orbit',i:1};return plan()}
+ if(at.s==='zoom'){const g=Math.floor((at.i-1)/30);if(same&&t.k===g+2){if(at.i<Z(g)+30){const u=at.i===Z(g)+1?ready(M.id+'/z'+g,1.1):1;return u<1?(bitmap(M.id,'zoom',at.i),hot=M.id+'/z'+g,{wait:u}):{to:Z(g)+30,v:27}}if(bare)cut({d:M.id,s:'white',i:M.white.o+g+1},.5);return null}if(at.i>Z(g)+1)return{to:Z(g)+1,v:-50};at={d:M.id,s:'orbit',i:1};return plan()}
  if(at.s==='orbit'){if(same&&bare){cut({d:M.id,s:'white',i:Math.round((at.i-1)*M.white.o/72)%M.white.o+1},.5);return plan()}if(same&&t.k===1)return null;if(at.i!==1){const n=M.n.orbit,f=at.i-1;return{spin:f<n/2?-f:n-f,v:56}}
   at=same?{d:M.id,s:'zoom',i:Z(t.k-2)+1}:{d:M.id,s:'fly',i:M.n.fly};return plan()}
  if(same)return at.i<M.n.fly?{to:M.n.fly,v:24}:(at={d:M.id,s:'orbit',i:1},plan())
@@ -75,7 +79,7 @@ $('#bare').onclick=e=>{const M=MACHINES[S().m];if(!M||!M.white||!VC||busy)return
 let last=0,acc=0,idle=0
 function tick(now){const dt=Math.min(.05,(now-last)/1000);last=now
  if(fade>0&&(at.d==='dio'||bm.has(at.d+at.s+at.i)||miss.has(at.d+at.s+at.i))){fade=Math.max(0,fade-dt/fadeT);dirty=true}
- if(busy&&!run){const r=plan();if(r){if(r.spin!==undefined){r.left=Math.abs(r.spin);r.dir=Math.sign(r.spin)}else r.dir=Math.sign(r.v);r.st=r.st||1;run=r;acc=0}else{busy=false;step=target;ui();show()}}
+ if(busy&&!run){const r=plan();if(r&&r.wait!==undefined)hold(r.wait);else if(r){hold(-1);if(r.spin!==undefined){r.left=Math.abs(r.spin);r.dir=Math.sign(r.spin)}else r.dir=Math.sign(r.v);r.st=r.st||1;run=r;acc=0}else{hold(-1);busy=false;step=target;ui();show()}}
  if(run){const n=at.s==='orbit'?cur().n.orbit:0,nxt=(i,a)=>run.spin!==undefined?((i-1+run.dir*a)%n+n)%n+1:run.dir>0?Math.min(run.to,i+run.st*a):Math.max(run.to,i-run.st*a);acc+=Math.abs(run.v)*dt
   while(acc>=1&&run){const q=nxt(at.i,1);const film=at.d!=='dio';if(film&&!bitmap(at.d,at.s,q)&&!miss.has(at.d+at.s+q)){acc=1;break}acc--;at={...at,i:q};dirty=true;if(film)for(let a=1;a*run.st<=14;a++)bitmap(at.d,at.s,nxt(q,a));if(run.spin!==undefined?--run.left<=0:q===run.to)run=null}
   if(at.s==='fly'&&run&&run.dir>0)cap(cur());else cap(null)
@@ -89,6 +93,7 @@ function tick(now){const dt=Math.min(.05,(now-last)/1000);last=now
  requestAnimationFrame(tick)}
 const ring=()=>at.s==='white'?cur().white.o:cur().n.orbit
 function turn(k){const n=ring(),q=((at.i-1+k)%n+n)%n+1;if(bitmap(at.d,at.s,q)||miss.has(at.d+at.s+q)){at={...at,i:q};dirty=true}for(let a=1;a<9;a++)bitmap(at.d,at.s,((q-1+a*k)%n+n)%n+1);bitmap(at.d,at.s,((q-1-4*k)%n+n)%n+1)}
+let hs=0;function hold(v){const e=$('#wait');if(v<0){hs=0;e.className='';return}hs=hs||performance.now();if(performance.now()-hs>250)e.className='on';e.style.transform=`scaleX(${v})`;if(at.d==='dio')cap(MACHINES[S().m])} // сеть не успевает: спокойно ждём с полоской, а не рвём фильм
 let capOn=null;function cap(M){if(M===capOn)return;const c=$('#cap');if(M){c.innerHTML=`<h1>${M.name}</h1><p>${M.kind}</p>`;c.className='on'}else c.className='';capOn=M}
 // ---------- подписи
 let tags=[]
@@ -145,8 +150,10 @@ addEventListener('resize',fit);fit();ui()
 ;(async()=>{if(VC)VC=await VideoDecoder.isConfigSupported({codec:Object.values(VID)[0].c,codedWidth:1920,codedHeight:1080}).then(r=>r.supported,()=>false)
  if(!VC&&!window.WEBP){$('#load b').textContent='Открой в Chrome или Edge';return}
  let n=0;const RV=VC&&VID['dio/row'],N=NET?8:40,L=i=>(imgs[i]=load('dio','row',i)).ok
- if(RV){const o=film('dio/row');o.hot=true;while(!bm.has('diorow1')&&!o.bad&&VID['dio/row']){bitmap('dio','row',1);$('#load i').style.transform=`scaleX(${Math.min(1,o.have/o.off[8])})`;await new Promise(r=>setTimeout(r,20))}}
+ if(RV){const o=film('dio/row');hot='dio/row';while(!bm.has('diorow1')&&!o.bad&&VID['dio/row']){bitmap('dio','row',1);$('#load i').style.transform=`scaleX(${Math.min(1,o.have/o.off[8])})`;await new Promise(r=>setTimeout(r,20))}}
  if(!RV||!bm.has('diorow1')){VID['dio/row']=undefined;await Promise.all([...Array(N)].map((_,i)=>L(i+1).then(()=>{$('#load i').style.transform=`scaleX(${++n/N})`})))}for(let a=1;a<9;a++)bitmap('dio','row',a);$('#load').classList.add('off');last=performance.now();requestAnimationFrame(tick);show()
  if(VID['dio/row']&&RV)await film('dio/row').done.catch(()=>0);else for(let i=N+1;i<=R;i+=12)await Promise.all([...Array(12)].map((_,a)=>i+a<=R&&L(i+a)));all=true
- for(;VC;){const t=Math.max(1,target),seq=[...STEPS.slice(t),...STEPS.slice(1,t)].map(s=>s.m).filter((m,i,a)=>m>=0&&a.indexOf(m)===i),k=['fly','zoom','orbit','white'].map(s=>MACHINES[seq[0]].id+'/'+s).concat(seq.slice(1).flatMap(m=>['fly','zoom','orbit','white'].map(s=>MACHINES[m].id+'/'+s))).find(k=>VID[k]&&!store.has(k));if(!k)break;await film(k).done.catch(()=>0)}})()
+ const G=(m,a)=>MACHINES[m].groups.map((_,g)=>MACHINES[m].id+'/z'+g).slice(a),order=()=>{const{m,k}=S(),F=i=>MACHINES[i].id+'/fly';if(m<0)return[...ORD.map(F),...ORD.flatMap(i=>[...G(i,0),MACHINES[i].id+'/white',MACHINES[i].id+'/orbit'])]
+  const q=ORD.indexOf(m),nx=[...ORD.slice(q+1),...ORD.slice(0,q)],me=MACHINES[m].id;return[F(m),...G(m,Math.max(0,k-1)),me+'/white',...nx.slice(0,1).map(F),me+'/orbit',...nx.flatMap(i=>[F(i),...G(i,0),MACHINES[i].id+'/white',MACHINES[i].id+'/orbit']),...G(m,0)]}
+ for(;VC;){const k=order().find(k=>VID[k]&&!store.has(k));if(!k)break;await film(k).done.catch(()=>0)}})()
 window.__a={go,state:()=>({step,target,at,busy,tags:tags.length}),steps:STEPS,stepOf}
